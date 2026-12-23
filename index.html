@@ -1,13 +1,29 @@
+<!-- v4, Jaesik, fix wrong-answer save, PWA v4/install, voice grading, autoplay/TTS stability -->
+<!-- v3, Jaesik, can install iOS and Android. Refer README.md -->
+<!-- v2, Jaesik, support 'Voice Detection' on Windows OS -->
+<!-- v1, Jaesik, Initial -->
 <!DOCTYPE html>
 <html lang="ko">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
     <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="🇺🇸 Civics Test 2008">
     <meta name="format-detection" content="telephone=no">
     <title>US Citizenship Civics Test</title>
+
+    <!-- PWA Manifest -->
+    <link rel="manifest" href="manifest.json">
+
+    <!-- iOS 앱 아이콘 (PNG) -->
+    <link rel="apple-touch-icon" sizes="192x192" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAYAAABS3GwHAAACdUlEQVR42u3by6mlQBiFUWMxBmc6dmomBmdOxqFjQVGK8lX/2vAND7fpvgs5VnU19PMiRa3ylyAAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJACk5wCY5RoABgAABgAABsA/AXTtWGxT3ShjAAAAAAAAAAAAAACUDSAVSMrn7vpZfmkBSAKQ8pTY25OfAwCALACO9iUAV/+MfmkBeBXA2efu/lnmHCD0E8AACP0dwAAI/RbIAAh9DmAAAGAAAGAAuAoh5wAACAAABAAAAgAAAeA6tABwFcK8BnUZzgBwHdoA8AQw16F9BzDXoV2HNneBXIYzAByEOQcAAAAAAAAAAAAAAAAAAAAAAAAAAPAa1GtQB2EOwgBwFcJVCABchnMZDgAAXIcGwBPAEwAA3wF8BwDAWyD/Kd45gHMAB2EAAAAAAAAAAAAAAADwLgD/sAoNwCz0a1AzAMwAMAPADAAzAMwiAPB+Ww7CJAAkACQAJAAkl+HMnAOYAWAGgBkAZgCYAWAAOAeQcwAABAAAAgAAAQCAAABAAHgNal6DAmAAAGAAAGAAAGAAAGAAAGAAOAeQcwAABAAAAgAAAQCAAABAAHgNal6DAmAAAGAAAGAASOUHgACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkACQAJAAkDatJdj6+i1ZzPYAAAAASUVORK5CYII=">
+
+    <!-- 테마 컬러 -->
+    <meta name="theme-color" content="#4f46e5">
+    <meta name="msapplication-TileColor" content="#4f46e5">
+
     <style>
         :root {
             --primary: #4f46e5;
@@ -105,6 +121,32 @@
         }
 
         .dark-toggle:active {
+            transform: scale(0.95);
+        }
+
+        .install-btn {
+            position: absolute;
+            top: 20px;
+            left: 10px;
+            background: rgba(79, 70, 229, 0.85);
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            color: white;
+            padding: 6px 10px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            display: none;
+            transition: all 0.2s ease;
+        }
+
+        .install-btn.show {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+        }
+
+        .install-btn:active {
             transform: scale(0.95);
         }
 
@@ -730,6 +772,7 @@
 <body>
     <div class="container" id="cardContainer">
         <header class="header">
+            <button class="install-btn" id="installBtn">📲 설치</button>
             <button class="dark-toggle" id="darkToggle">🌙</button>
             <h1>🇺🇸 U.S. Citizenship Civics</h1>
             <p>2008년형 · Northbrook, IL · 2026년 기준</p>
@@ -937,6 +980,7 @@
         var isAutoPlayMode = false;
         var isPaused = false;
         var autoPlayTimer = null;
+        var autoPlaySessionId = 0;
 
         var wrongQuestionIds = (function() {
             try {
@@ -996,6 +1040,9 @@
         }
 
         var ttsSequenceTimer = null;
+        var ttsEndTimer = null;
+        var ttsSafetyTimer = null;
+        var speechSessionId = 0;
         var isSpeakingAnswer = false;
         var wakeLock = null;
         var keepAliveAudio = null;
@@ -1006,6 +1053,8 @@
         var recognizedText = '';
         var silenceTimer = null;
         var finalTranscript = '';
+        var ignoreRecognitionResult = false;
+        var isSpeechRecognitionSupported = false;
 
         // 무음 오디오로 백그라운드에서 계속 실행 유지 (화면 꺼짐 방지)
         function createKeepAliveAudio() {
@@ -1013,7 +1062,7 @@
 
             try {
                 keepAliveAudio = new Audio();
-                // 10초 무음 데이터 URI (AAC)
+                // 무음 WAV 데이터 URI
                 keepAliveAudio.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
                 keepAliveAudio.loop = true;
                 keepAliveAudio.volume = 0.01; // 거의 무음
@@ -1064,9 +1113,19 @@
         }
 
         function stopAllSpeech() {
+            speechSessionId++;
+
             if (ttsSequenceTimer) {
                 clearTimeout(ttsSequenceTimer);
                 ttsSequenceTimer = null;
+            }
+            if (ttsEndTimer) {
+                clearTimeout(ttsEndTimer);
+                ttsEndTimer = null;
+            }
+            if (ttsSafetyTimer) {
+                clearTimeout(ttsSafetyTimer);
+                ttsSafetyTimer = null;
             }
             if ('speechSynthesis' in window) {
                 window.speechSynthesis.cancel();
@@ -1081,6 +1140,7 @@
         }
 
         function playSingleUtterance(cleanText, onEndCallback) {
+            var mySession = speechSessionId;
             try {
                 var utterance = new SpeechSynthesisUtterance(cleanText);
                 utterance.lang = 'en-US';
@@ -1138,23 +1198,38 @@
                 var hasEnded = false;
 
                 utterance.onend = function() {
-                    if (hasEnded) return;
+                    if (hasEnded || mySession !== speechSessionId) return;
                     hasEnded = true;
+                    if (ttsSafetyTimer) {
+                        clearTimeout(ttsSafetyTimer);
+                        ttsSafetyTimer = null;
+                    }
                     // iOS에서 안정성을 위해 약간의 추가 대기
-                    setTimeout(function() {
+                    ttsEndTimer = setTimeout(function() {
+                        ttsEndTimer = null;
+                        if (mySession !== speechSessionId) return;
                         if (typeof onEndCallback === 'function') onEndCallback();
                     }, 300);
                 };
 
-                utterance.onerror = function() {
-                    if (hasEnded) return;
+                utterance.onerror = function(event) {
+                    if (hasEnded || mySession !== speechSessionId) return;
                     hasEnded = true;
+                    if (ttsSafetyTimer) {
+                        clearTimeout(ttsSafetyTimer);
+                        ttsSafetyTimer = null;
+                    }
+                    // 수동 중단(cancel/interrupt) 시에는 완료 콜백 호출하지 않음
+                    if (event && (event.error === 'canceled' || event.error === 'interrupted')) {
+                        return;
+                    }
                     if (typeof onEndCallback === 'function') onEndCallback();
                 };
 
                 // iOS에서 음성이 실제로 끝났는지 확인하는 안전장치
-                setTimeout(function() {
-                    if (!hasEnded && !window.speechSynthesis.speaking) {
+                ttsSafetyTimer = setTimeout(function() {
+                    ttsSafetyTimer = null;
+                    if (!hasEnded && mySession === speechSessionId && !window.speechSynthesis.speaking) {
                         hasEnded = true;
                         if (typeof onEndCallback === 'function') onEndCallback();
                     }
@@ -1162,7 +1237,9 @@
 
                 window.speechSynthesis.speak(utterance);
             } catch (e) {
-                if (typeof onEndCallback === 'function') onEndCallback();
+                if (mySession === speechSessionId && typeof onEndCallback === 'function') {
+                    onEndCallback();
+                }
             }
         }
 
@@ -1212,6 +1289,7 @@
             }
 
             stopAllSpeech();
+            var mySession = speechSessionId;
 
             var cleanText = rawText.replace(/<[^>]*>?/gm, ' ')
                                    .replace(/[•\[\]\(\)]/g, ' ')
@@ -1227,8 +1305,11 @@
             }
 
             playSingleUtterance(cleanText, function() {
+                if (mySession !== speechSessionId) return;
                 // iOS 안정성을 위해 추가 대기
-                setTimeout(function() {
+                ttsEndTimer = setTimeout(function() {
+                    ttsEndTimer = null;
+                    if (mySession !== speechSessionId) return;
                     if (callback) callback();
                 }, 200);
             });
@@ -1244,11 +1325,11 @@
             if (isSpeakingAnswer) {
                 stopAllSpeech();
                 showToast('정답 읽기를 중단했습니다.');
-                if (callback) callback();
                 return;
             }
 
             stopAllSpeech();
+            var mySession = speechSessionId;
 
             var rawLines = rawHtml.split(/<br\s*\/?>|\n/i);
             var cleanLines = [];
@@ -1287,8 +1368,7 @@
             var currentLineIndex = 0;
 
             function playNextLine() {
-                if (!isSpeakingAnswer) {
-                    if (callback) callback();
+                if (!isSpeakingAnswer || mySession !== speechSessionId) {
                     return;
                 }
 
@@ -1305,16 +1385,19 @@
                 }
 
                 playSingleUtterance(textToRead, function() {
+                    if (!isSpeakingAnswer || mySession !== speechSessionId) return;
                     currentLineIndex++;
                     if (currentLineIndex < cleanLines.length) {
                         // iOS 안정성을 위해 대기 시간 증가
                         ttsSequenceTimer = setTimeout(function() {
+                            ttsSequenceTimer = null;
                             playNextLine();
                         }, 1500);
                     } else {
                         stopAllSpeech();
                         // iOS 안정성을 위해 추가 대기
-                        setTimeout(function() {
+                        ttsSequenceTimer = setTimeout(function() {
+                            ttsSequenceTimer = null;
                             if (callback) callback();
                         }, 300);
                     }
@@ -1322,6 +1405,19 @@
             }
 
             playNextLine();
+        }
+
+        // 자동 재생 타이머 스케줄러 (단일 타이머 + 세션 ID로 중복 실행 방지)
+        function scheduleAutoPlay(fn, delay, sessionId) {
+            if (autoPlayTimer) {
+                clearTimeout(autoPlayTimer);
+                autoPlayTimer = null;
+            }
+            autoPlayTimer = setTimeout(function() {
+                autoPlayTimer = null;
+                if (!isAutoPlayMode || isPaused || sessionId !== autoPlaySessionId) return;
+                fn();
+            }, delay);
         }
 
         // 자동 재생 로직
@@ -1332,27 +1428,23 @@
             var current = displayQuestions[currentIndex];
             if (!current) return;
 
+            var sessionId = ++autoPlaySessionId;
+
             // 1. 질문 읽기
             speakQuestion(current.question, function() {
-                if (!isAutoPlayMode || isPaused) return;
+                if (!isAutoPlayMode || isPaused || sessionId !== autoPlaySessionId) return;
 
                 // 2. 3초 대기 (질문 이해 시간)
-                autoPlayTimer = setTimeout(function() {
-                    if (!isAutoPlayMode || isPaused) return;
-
+                scheduleAutoPlay(function() {
                     // 3. 정답 읽기 (약간의 지연 후)
-                    setTimeout(function() {
-                        if (!isAutoPlayMode || isPaused) return;
-
+                    scheduleAutoPlay(function() {
                         // 자동재생 시에도 정답 카드 표시
                         document.getElementById('answerCard').classList.add('visible');
                         speakAnswerLines(current.answer, function() {
-                            if (!isAutoPlayMode || isPaused) return;
+                            if (!isAutoPlayMode || isPaused || sessionId !== autoPlaySessionId) return;
 
                             // 4. 2초 대기 후 다음 문제
-                            autoPlayTimer = setTimeout(function() {
-                                if (!isAutoPlayMode || isPaused) return;
-
+                            scheduleAutoPlay(function() {
                                 if (currentIndex < displayQuestions.length - 1) {
                                     goNext(true); // 자동재생 모드에서 호출
                                 } else {
@@ -1361,15 +1453,16 @@
                                     renderCurrentQuestion(false);
                                     showToast('처음부터 다시 시작합니다.');
                                 }
-                                setTimeout(startAutoPlay, 800);
-                            }, 2000);
+                                scheduleAutoPlay(startAutoPlay, 800, sessionId);
+                            }, 2000, sessionId);
                         });
-                    }, 500);
-                }, 3000);
+                    }, 500, sessionId);
+                }, 3000, sessionId);
             });
         }
 
         function stopAutoPlay() {
+            autoPlaySessionId++;
             isAutoPlayMode = false;
             isPaused = false;
             if (autoPlayTimer) {
@@ -1392,12 +1485,16 @@
         }
 
         function toggleAutoPlay() {
-            isAutoPlayMode = !isAutoPlayMode;
+            if (!isAutoPlayMode) {
+                if (!displayQuestions || displayQuestions.length === 0) {
+                    showToast('재생할 문항이 없습니다.');
+                    return;
+                }
 
-            var autoplayBtn = document.getElementById('autoplayBtn');
-            var pauseContainer = document.getElementById('pauseContainer');
+                isAutoPlayMode = true;
+                var autoplayBtn = document.getElementById('autoplayBtn');
+                var pauseContainer = document.getElementById('pauseContainer');
 
-            if (isAutoPlayMode) {
                 if (autoplayBtn) autoplayBtn.classList.add('active-autoplay');
                 if (pauseContainer) pauseContainer.style.display = 'flex';
                 isPaused = false;
@@ -1407,8 +1504,6 @@
                 showToast('자동 재생 시작 (화면 꺼짐 방지 활성화)');
                 startAutoPlay();
             } else {
-                if (autoplayBtn) autoplayBtn.classList.remove('active-autoplay');
-                if (pauseContainer) pauseContainer.style.display = 'none';
                 stopAutoPlay();
                 showToast('자동 재생 정지');
             }
@@ -1418,13 +1513,15 @@
             if (!isAutoPlayMode) return;
 
             isPaused = !isPaused;
+            autoPlaySessionId++;
+
+            if (autoPlayTimer) {
+                clearTimeout(autoPlayTimer);
+                autoPlayTimer = null;
+            }
 
             if (isPaused) {
                 // 일시정지
-                if (autoPlayTimer) {
-                    clearTimeout(autoPlayTimer);
-                    autoPlayTimer = null;
-                }
                 stopAllSpeech();
                 stopKeepAliveAudio(); // 무음 오디오도 일시정지
                 showToast('일시정지');
@@ -1452,6 +1549,22 @@
         }
 
         // ========== 음성 인식 기능 ==========
+
+        function finalizeRecognitionResult() {
+            if (ignoreRecognitionResult) {
+                finalTranscript = '';
+                ignoreRecognitionResult = false;
+                return;
+            }
+
+            var text = finalTranscript.trim();
+            finalTranscript = '';
+            if (text.length > 0) {
+                recognizedText = text;
+                console.log('Final recognized:', recognizedText);
+                checkAnswer(recognizedText);
+            }
+        }
 
         function initSpeechRecognition() {
             try {
@@ -1540,12 +1653,17 @@
                 recognition.onerror = function(event) {
                     console.error('Recognition error:', event.error, 'message:', event.message || 'no message');
 
+                    if (ignoreRecognitionResult) {
+                        finalTranscript = '';
+                        stopListening();
+                        return;
+                    }
+
                     // no-speech 에러는 무시 (자연스러운 침묵)
                     if (event.error === 'no-speech') {
-                        // 이미 말한 내용이 있으면 처리
+                        // 이미 말한 내용이 있으면 1회만 채점 (finalTranscript 초기화)
                         if (finalTranscript.trim().length > 0) {
-                            recognizedText = finalTranscript.trim();
-                            checkAnswer(recognizedText);
+                            finalizeRecognitionResult();
                         } else {
                             showToast('음성이 감지되지 않았습니다');
                         }
@@ -1553,6 +1671,7 @@
                         return;
                     }
 
+                    finalTranscript = '';
                     stopListening();
 
                     if (event.error === 'not-allowed' || event.error === 'permission-denied') {
@@ -1567,13 +1686,7 @@
                 };
 
                 recognition.onend = function() {
-                    // 최종 결과가 있으면 정답 체크
-                    if (finalTranscript.trim().length > 0) {
-                        recognizedText = finalTranscript.trim();
-                        console.log('Final recognized:', recognizedText);
-                        checkAnswer(recognizedText);
-                    }
-
+                    finalizeRecognitionResult();
                     stopListening();
                 };
 
@@ -1586,6 +1699,11 @@
 
         function startListening() {
             console.log('startListening called');
+
+            if (!displayQuestions || displayQuestions.length === 0) {
+                showToast('문항이 없습니다.');
+                return;
+            }
 
             if (!recognition) {
                 var initialized = initSpeechRecognition();
@@ -1601,6 +1719,11 @@
                 return;
             }
 
+            if (isAutoPlayMode) {
+                stopAutoPlay();
+            }
+            stopAllSpeech();
+
             // 기존 결과 숨기기
             var resultEl = document.getElementById('answerResult');
             if (resultEl) {
@@ -1610,6 +1733,7 @@
             try {
                 recognizedText = '';
                 finalTranscript = '';
+                ignoreRecognitionResult = false;
 
                 // 침묵 타이머 정리
                 if (silenceTimer) {
@@ -1645,7 +1769,7 @@
 
             if (micBtn) {
                 micBtn.classList.remove('listening');
-                micBtn.textContent = '🎤 음성으로 답하기';
+                micBtn.textContent = isSpeechRecognitionSupported ? '🎤 음성으로 답하기' : '🎤 음성 인식 미지원';
             }
             if (statusEl) {
                 statusEl.textContent = '';
@@ -1653,16 +1777,111 @@
             }
         }
 
-        function normalizeAnswerText(text) {
+        var STOPWORDS = {
+            'the': true, 'a': true, 'an': true, 'of': true, 'to': true, 'in': true,
+            'on': true, 'for': true, 'and': true, 'or': true, 'is': true, 'are': true,
+            'was': true, 'were': true, 'be': true, 'by': true, 'at': true, 'as': true,
+            'from': true, 'with': true, 'that': true, 'this': true, 'it': true, 'its': true,
+            'our': true, 'their': true, 'your': true, 'they': true, 'he': true, 'she': true,
+            'we': true, 'you': true, 'can': true, 'not': true, 'because': true, 'there': true,
+            'who': true, 'all': true, 'any': true, 'no': true, 'have': true, 'has': true,
+            'had': true, 'did': true, 'do': true, 'does': true, 'must': true, 'into': true,
+            'about': true, 'during': true
+        };
+
+        function convertSpokenNumbers(text) {
+            var phraseMap = [
+                [/\bfour\s+hundred\s+(?:and\s+)?thirty\s+five\b/g, '435'],
+                [/\b(?:one|a)\s+hundred\b/g, '100'],
+                [/\bseventeen\s+seventy\s+six\b/g, '1776'],
+                [/\bseventeen\s+eighty\s+seven\b/g, '1787'],
+                [/\beighteen\s+oh\s+three\b/g, '1803'],
+                [/\beighteen\s+twelve\b/g, '1812'],
+                [/\beighteen\s+hundreds\b/g, '1800s'],
+                [/\bnineteen\s+hundreds\b/g, '1900s'],
+                [/\btwo\s+thousand\s+(?:and\s+)?one\b/g, '2001'],
+                [/\btwenty\s+seven\b/g, '27'],
+                [/\btwenty\s+six\b/g, '26'],
+                [/\bworld\s+war\s+(?:ii|two)\b/g, 'world war 2'],
+                [/\bworld\s+war\s+(?:i|one)\b/g, 'world war 1'],
+                [/\bfourth\s+of\s+july\b/g, 'july 4'],
+                [/\bjuly\s+(?:fourth|4th)\b/g, 'july 4'],
+                [/\bapril\s+(?:fifteenth|15th)\b/g, 'april 15'],
+                [/\bseptember\s+(?:eleventh|11th)\b/g, 'september 11'],
+                [/\b9\s+11\b/g, 'september 11'],
+                [/\bfirst\b/g, '1st'],
+                [/\bfifty\b/g, '50'],
+                [/\beighteen\b/g, '18'],
+                [/\bfifteen\b/g, '15'],
+                [/\bthirteen\b/g, '13'],
+                [/\bten\b/g, '10'],
+                [/\bnine\b/g, '9'],
+                [/\bsix\b/g, '6'],
+                [/\bfour\b/g, '4'],
+                [/\bthree\b/g, '3'],
+                [/\btwo\b/g, '2'],
+                [/\bone\b/g, '1']
+            ];
+
+            for (var i = 0; i < phraseMap.length; i++) {
+                text = text.replace(phraseMap[i][0], phraseMap[i][1]);
+            }
+            return text;
+        }
+
+        function normalizeAnswerText(text, stripParenthetical) {
             // HTML 태그 제거
             text = text.replace(/<[^>]*>/g, ' ');
-            // 특수문자 제거
-            text = text.replace(/[•\[\]\(\)]/g, ' ');
-            // 연속 공백 정리
-            text = text.replace(/\s+/g, ' ');
-            // 소문자로 변환
-            text = text.toLowerCase().trim();
-            return text;
+            // 괄호 안 선택 문구 제거 옵션
+            if (stripParenthetical) {
+                text = text.replace(/\([^)]*\)/g, ' ');
+            }
+            // 약어 마침표 합치기 (D.C. -> DC, J.B. -> JB, U.S. -> US)
+            text = text.replace(/\b([a-zA-Z])\.\s*([a-zA-Z])\./g, '$1$2');
+            // 아포스트로피 제거 (state's -> states, women's -> womens)
+            text = text.replace(/['’]/g, '');
+            // 구두점 및 특수문자 공백 치환
+            text = text.replace(/[•\[\]\(\)\.,!?;:\-\/"]/g, ' ');
+            // 소문자 및 연속 공백 정리
+            text = text.replace(/\s+/g, ' ').toLowerCase().trim();
+            // 띄어쓰기된 약어 정규화 (J D -> jd, J B -> jb, D C -> dc, U S -> us)
+            text = text.replace(/\bj\s+d\b/g, 'jd')
+                       .replace(/\bj\s+b\b/g, 'jb')
+                       .replace(/\bd\s+c\b/g, 'dc')
+                       .replace(/\bu\s+s\b/g, 'us');
+            // 숫자 영단어 -> 숫자 변환
+            text = convertSpokenNumbers(text);
+            return text.replace(/\s+/g, ' ').trim();
+        }
+
+        function extractKeywords(normalizedText) {
+            var tokens = normalizedText.split(' ').filter(function(w) { return w.length > 0; });
+            var seen = {};
+            var filtered = [];
+
+            for (var i = 0; i < tokens.length; i++) {
+                var w = tokens[i];
+                if (seen[w]) continue;
+                if (/^\d/.test(w)) {
+                    seen[w] = true;
+                    filtered.push(w);
+                } else if (w.length >= 2 && !STOPWORDS[w]) {
+                    seen[w] = true;
+                    filtered.push(w);
+                }
+            }
+
+            if (filtered.length > 0) return filtered;
+
+            // 모두 불용어인 경우에만 원본 토큰 반환
+            var fallback = [];
+            for (var j = 0; j < tokens.length; j++) {
+                if (!seen[tokens[j]]) {
+                    seen[tokens[j]] = true;
+                    fallback.push(tokens[j]);
+                }
+            }
+            return fallback;
         }
 
         function extractAnswerOptions(answerHtml) {
@@ -1671,43 +1890,69 @@
             var options = [];
 
             for (var i = 0; i < lines.length; i++) {
-                var line = normalizeAnswerText(lines[i]);
-                if (line.length > 0) {
-                    options.push(line);
+                var fullText = normalizeAnswerText(lines[i], false);
+                var coreText = normalizeAnswerText(lines[i], true);
+                if (fullText.length > 0) {
+                    options.push({
+                        full: fullText,
+                        core: coreText.length > 0 ? coreText : fullText
+                    });
                 }
             }
 
             return options;
         }
 
-        function checkAnswerMatch(userText, correctOptions) {
-            userText = normalizeAnswerText(userText);
+        function matchOptionVariant(userTokenSet, variantText) {
+            if (!variantText) return false;
+            var keywords = extractKeywords(variantText);
+            if (keywords.length === 0) return false;
 
-            // 각 정답 옵션에 대해 체크
+            var matchCount = 0;
+            for (var k = 0; k < keywords.length; k++) {
+                var kw = keywords[k];
+                var matched = !!userTokenSet[kw];
+                // 숫자 키워드는 반드시 정확히 일치해야 함 (예: 27 vs 2, April 15 vs April)
+                if (/^\d/.test(kw) && !matched) {
+                    return false;
+                }
+                if (matched) {
+                    matchCount++;
+                }
+            }
+
+            return (matchCount / keywords.length) >= 0.6;
+        }
+
+        function getRequiredAnswerCount(questionText, optionCount) {
+            if (optionCount >= 3 && /\bthree\b/i.test(questionText)) {
+                return 3;
+            }
+            if (optionCount >= 2 && /\btwo\b/i.test(questionText) && !/\bone\s+of\s+the\s+two\b/i.test(questionText)) {
+                return 2;
+            }
+            return 1;
+        }
+
+        function checkAnswerMatch(userText, correctOptions, questionText) {
+            var normalizedUser = normalizeAnswerText(userText, false);
+            if (!normalizedUser) return false;
+
+            var userTokens = normalizedUser.split(' ');
+            var userTokenSet = {};
+            for (var t = 0; t < userTokens.length; t++) {
+                if (userTokens[t]) userTokenSet[userTokens[t]] = true;
+            }
+
+            var requiredCount = getRequiredAnswerCount(questionText || '', correctOptions.length);
+            var matchedOptionCount = 0;
+
             for (var i = 0; i < correctOptions.length; i++) {
-                var option = correctOptions[i];
-
-                // 핵심 키워드 추출 (3글자 이상 단어)
-                var keywords = option.split(' ').filter(function(word) {
-                    return word.length >= 3;
-                });
-
-                // 키워드가 하나라도 있으면 체크
-                if (keywords.length > 0) {
-                    var matchCount = 0;
-                    for (var k = 0; k < keywords.length; k++) {
-                        if (userText.indexOf(keywords[k]) !== -1) {
-                            matchCount++;
-                        }
-                    }
-
-                    // 키워드의 50% 이상 매칭되면 정답
-                    if (matchCount / keywords.length >= 0.5) {
-                        return true;
-                    }
-                } else {
-                    // 키워드가 없으면 직접 비교
-                    if (userText.indexOf(option) !== -1 || option.indexOf(userText) !== -1) {
+                var opt = correctOptions[i];
+                if (matchOptionVariant(userTokenSet, opt.core) ||
+                    (opt.full !== opt.core && matchOptionVariant(userTokenSet, opt.full))) {
+                    matchedOptionCount++;
+                    if (matchedOptionCount >= requiredCount) {
                         return true;
                     }
                 }
@@ -1716,13 +1961,22 @@
             return false;
         }
 
+        function escapeHtml(text) {
+            return String(text)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
         function checkAnswer(userAnswer) {
             if (!displayQuestions || displayQuestions.length === 0) return;
             var current = displayQuestions[currentIndex];
             if (!current) return;
 
             var correctOptions = extractAnswerOptions(current.answer);
-            var isCorrect = checkAnswerMatch(userAnswer, correctOptions);
+            var isCorrect = checkAnswerMatch(userAnswer, correctOptions, current.question);
 
             displayAnswerResult(userAnswer, current.answer, isCorrect);
         }
@@ -1742,7 +1996,7 @@
                        headerIcon + ' ' + headerText +
                        '</div>' +
                        '<div class="result-label">당신의 답변:</div>' +
-                       '<div class="result-text">"' + userAnswer + '"</div>';
+                       '<div class="result-text">"' + escapeHtml(userAnswer) + '"</div>';
 
             if (!isCorrect) {
                 // 오답일 경우 정답 표시
@@ -1750,7 +2004,7 @@
                                               .replace(/<[^>]*>/g, '')
                                               .replace(/[•\[\]\(\)]/g, '');
                 html += '<div class="result-label">정답:</div>' +
-                        '<div class="result-text">' + cleanAnswer + '</div>';
+                        '<div class="result-text">' + escapeHtml(cleanAnswer) + '</div>';
 
                 // 오답 목록에 자동 추가
                 if (wrongQuestionIds.indexOf(current.id) === -1) {
@@ -1849,6 +2103,10 @@
         }
 
         function jumpToQuestion(qid) {
+            if (isAutoPlayMode) {
+                stopAutoPlay();
+            }
+
             for (var i = 0; i < displayQuestions.length; i++) {
                 if (displayQuestions[i].id === qid) {
                     currentIndex = i;
@@ -1901,9 +2159,16 @@
                 // 자동재생 중이 아닐 때만 정지 (자동재생 중에는 계속 진행)
                 // stopAutoPlay는 사용자가 수동으로 버튼을 클릭할 때만 호출
 
-                // 음성 인식 결과 초기화
+                // 음성 인식 중이면 이전 문항 결과 채점을 막고 안전하게 중단
                 if (recognition && isListening) {
-                    recognition.stop();
+                    ignoreRecognitionResult = true;
+                    finalTranscript = '';
+                    try {
+                        recognition.abort();
+                    } catch (abortErr) {
+                        try { recognition.stop(); } catch (stopErr) {}
+                    }
+                    stopListening();
                 }
                 if (silenceTimer) {
                     clearTimeout(silenceTimer);
@@ -1913,6 +2178,8 @@
                 if (resultEl) {
                     resultEl.classList.remove('show');
                 }
+
+                var micBtnEl = document.getElementById('micBtn');
 
                 if (!displayQuestions || displayQuestions.length === 0) {
                     document.getElementById('questionNumber').textContent = 'Q.-';
@@ -1926,11 +2193,13 @@
                     document.getElementById('prevBtn').disabled = true;
                     document.getElementById('nextBtn').disabled = true;
                     document.getElementById('answerBtn').disabled = true;
+                    if (micBtnEl) micBtnEl.disabled = true;
                     updateStatsFooter();
                     return;
                 }
 
                 document.getElementById('answerBtn').disabled = false;
+                if (micBtnEl) micBtnEl.disabled = !isSpeechRecognitionSupported;
 
                 var current = displayQuestions[currentIndex];
                 if (!current) return;
@@ -1966,6 +2235,9 @@
                 var answerLineEls = answerTextEl.querySelectorAll('.answer-line');
                 for (var i = 0; i < answerLineEls.length; i++) {
                     answerLineEls[i].addEventListener('click', function() {
+                        if (isAutoPlayMode) {
+                            stopAutoPlay();
+                        }
                         var lineText = this.textContent;
                         speakSingleAnswerLine(lineText);
                     });
@@ -2008,9 +2280,11 @@
             var idx = wrongQuestionIds.indexOf(current.id);
             if (idx === -1) {
                 wrongQuestionIds.push(current.id);
+                saveWrongIds();
                 showToast('Q.' + current.id + '번 오답 추가');
             } else {
                 wrongQuestionIds.splice(idx, 1);
+                saveWrongIds();
                 showToast('Q.' + current.id + '번 오답 해제');
 
                 if (showWrongOnly) {
@@ -2019,7 +2293,6 @@
                 }
             }
 
-            saveWrongIds();
             updateStatsFooter();
         }
 
@@ -2065,6 +2338,10 @@
         }
 
         function goNext(fromAutoPlay) {
+            if (!fromAutoPlay && isAutoPlayMode) {
+                stopAutoPlay();
+            }
+
             if (currentIndex < displayQuestions.length - 1) {
                 currentIndex++;
                 renderCurrentQuestion(true); // 자동으로 영문 듣기 재생
@@ -2175,11 +2452,7 @@
         // 이벤트 바인딩
         document.getElementById('prevBtn').addEventListener('click', goPrev);
         document.getElementById('nextBtn').addEventListener('click', function() {
-            // 수동 클릭 시 자동재생 중단
-            if (isAutoPlayMode) {
-                stopAutoPlay();
-            }
-            goNext();
+            goNext(false);
         });
         document.getElementById('answerBtn').addEventListener('click', function() {
             // 수동 클릭 시 자동재생 중단
@@ -2197,8 +2470,11 @@
         document.getElementById('pauseBtn').addEventListener('click', togglePause);
         document.getElementById('darkToggle').addEventListener('click', toggleDarkMode);
 
-        // 질문 텍스트 클릭 시 다시 듣기
+        // 질문 텍스트 클릭 시 다시 듣기 (자동재생 중이면 중단)
         document.getElementById('questionText').addEventListener('click', function() {
+            if (isAutoPlayMode) {
+                stopAutoPlay();
+            }
             var cur = displayQuestions[currentIndex];
             if (cur) speakQuestion(cur.question);
         });
@@ -2226,12 +2502,15 @@
             if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
             if (e.key === 'ArrowRight' || e.key === ' ') {
                 e.preventDefault();
-                goNext();
+                goNext(false);
             } else if (e.key === 'ArrowLeft') {
                 e.preventDefault();
                 goPrev();
             } else if (e.key === 'ArrowDown' || e.key === 'Enter') {
                 e.preventDefault();
+                if (isAutoPlayMode) {
+                    stopAutoPlay();
+                }
                 playAnswerAudio();
             } else if (e.key === 'x' || e.key === 'X') {
                 e.preventDefault();
@@ -2259,13 +2538,8 @@
                 var diffY = touchEndY - touchStartY;
 
                 if (Math.abs(diffX) > 45 && Math.abs(diffX) > Math.abs(diffY) * 1.5) {
-                    // 스와이프로 이동 시 자동재생 중단 (수동 조작)
-                    if (isAutoPlayMode) {
-                        stopAutoPlay();
-                    }
-
                     if (diffX < 0) {
-                        goNext();
+                        goNext(false);
                     } else {
                         goPrev();
                     }
@@ -2304,16 +2578,7 @@
             stopKeepAliveAudio();
         });
 
-        // 초기화
-        if (isDarkMode) {
-            document.body.classList.add('dark-mode');
-            document.getElementById('darkToggle').textContent = '☀️';
-        }
-
-        document.getElementById('randomBtn').classList.add('active');
-        renderCurrentQuestion(false); // 초기 로드 시에는 자동 재생하지 않음 (iOS 제약)
-
-        // 음성 인식 지원 체크 및 iOS에서 숨기기
+        // 음성 인식 지원 체크 및 모바일/iOS에서 숨기기 (초기 렌더링 전에 실행)
         (function checkSpeechRecognitionSupport() {
             var SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
             var voiceSection = document.querySelector('.voice-answer-section');
@@ -2331,22 +2596,93 @@
 
             // iOS 또는 모바일 기기에서는 음성 답변 섹션 숨기기
             if ((isIOS || isMobile) && voiceSection) {
+                isSpeechRecognitionSupported = false;
                 voiceSection.classList.add('hidden');
                 console.log('Voice answer section hidden on mobile/iOS');
             } else if (!SpeechRecognition) {
+                isSpeechRecognitionSupported = false;
                 // PC에서 음성 인식을 지원하지 않는 경우
                 if (voiceSection) {
-                    var micBtn = voiceSection.querySelector('#micBtn');
-                    if (micBtn) {
-                        micBtn.disabled = true;
-                        micBtn.textContent = '🎤 음성 인식 미지원';
+                    var micBtnEl = voiceSection.querySelector('#micBtn');
+                    if (micBtnEl) {
+                        micBtnEl.disabled = true;
+                        micBtnEl.textContent = '🎤 음성 인식 미지원';
                     }
                 }
                 console.log('Speech Recognition not supported in this browser');
             } else {
+                isSpeechRecognitionSupported = true;
                 console.log('Speech Recognition is available on PC');
             }
         })();
+
+        // 초기화
+        if (isDarkMode) {
+            document.body.classList.add('dark-mode');
+            document.getElementById('darkToggle').textContent = '☀️';
+        }
+
+        document.getElementById('randomBtn').classList.add('active');
+        renderCurrentQuestion(false); // 초기 로드 시에는 자동 재생하지 않음 (iOS 제약)
+
+        // PWA Service Worker 등록
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', function() {
+                navigator.serviceWorker.register('./service-worker.js')
+                    .then(function(registration) {
+                        console.log('[PWA] Service Worker registered successfully:', registration.scope);
+                    })
+                    .catch(function(error) {
+                        console.log('[PWA] Service Worker registration failed:', error);
+                    });
+            });
+        }
+
+        // PWA 설치 프롬프트 및 설치 버튼 연결
+        var deferredPrompt = null;
+        var installBtn = document.getElementById('installBtn');
+
+        window.addEventListener('beforeinstallprompt', function(e) {
+            console.log('[PWA] Install prompt available');
+            e.preventDefault();
+            deferredPrompt = e;
+
+            if (installBtn) {
+                installBtn.classList.add('show');
+            }
+
+            // 사용자에게 설치 안내 토스트 표시
+            setTimeout(function() {
+                if (deferredPrompt) {
+                    showToast('💡 상단 [설치] 버튼으로 홈 화면에 추가 가능');
+                }
+            }, 3000);
+        });
+
+        if (installBtn) {
+            installBtn.addEventListener('click', function() {
+                if (!deferredPrompt) return;
+                deferredPrompt.prompt();
+                deferredPrompt.userChoice.then(function(choiceResult) {
+                    if (choiceResult && choiceResult.outcome === 'accepted') {
+                        console.log('[PWA] User accepted the install prompt');
+                    } else {
+                        console.log('[PWA] User dismissed the install prompt');
+                    }
+                    deferredPrompt = null;
+                    installBtn.classList.remove('show');
+                });
+            });
+        }
+
+        window.addEventListener('appinstalled', function() {
+            console.log('[PWA] App installed successfully');
+            showToast('✅ 앱이 홈 화면에 추가되었습니다!');
+            deferredPrompt = null;
+            if (installBtn) {
+                installBtn.classList.remove('show');
+            }
+        });
     </script>
 </body>
 </html>
